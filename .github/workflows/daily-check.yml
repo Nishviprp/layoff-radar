@@ -1,0 +1,67 @@
+# Free "cloud mode": GitHub runs layoff-radar every day and sends your alerts.
+# Setup (in YOUR fork): Settings -> Secrets and variables -> Actions
+#   Variables: LR_ENABLE_DAILY = true      (turns the schedule on)
+#              LR_STATES = NJ,NY,CA         (optional, default = all covered states)
+#   Secrets:   LR_WATCHLIST_YAML            (contents of your watchlist.yaml - keeps your employer private)
+#              plus at least one channel: LR_TELEGRAM_BOT_TOKEN + LR_TELEGRAM_CHAT_ID,
+#              LR_DISCORD_WEBHOOK_URL, or LR_SMTP_HOST/PORT/USER/PASSWORD + LR_EMAIL_TO
+# The database is kept between runs with the Actions cache, so each match is alerted only once.
+name: Daily WARN check
+
+on:
+  schedule:
+    - cron: "17 12 * * *" # every day ~12:17 UTC (7-8am US Eastern)
+  workflow_dispatch:
+
+concurrency:
+  group: daily-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: vars.LR_ENABLE_DAILY == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+
+      - name: Restore database
+        uses: actions/cache/restore@v4
+        with:
+          path: data/layoff_radar.db
+          key: lr-db-${{ github.run_id }}
+          restore-keys: lr-db-
+
+      - name: Write watch list from secret
+        env:
+          LR_WATCHLIST_YAML: ${{ secrets.LR_WATCHLIST_YAML }}
+        run: |
+          if [ -n "$LR_WATCHLIST_YAML" ]; then printf '%s\n' "$LR_WATCHLIST_YAML" > watchlist.yaml; fi
+          if [ ! -f watchlist.yaml ]; then echo "::error::Add the LR_WATCHLIST_YAML secret"; exit 1; fi
+
+      - name: Fetch, match, alert
+        env:
+          LR_STATES: ${{ vars.LR_STATES }}
+          LR_TELEGRAM_BOT_TOKEN: ${{ secrets.LR_TELEGRAM_BOT_TOKEN }}
+          LR_TELEGRAM_CHAT_ID: ${{ secrets.LR_TELEGRAM_CHAT_ID }}
+          LR_DISCORD_WEBHOOK_URL: ${{ secrets.LR_DISCORD_WEBHOOK_URL }}
+          LR_SMTP_HOST: ${{ secrets.LR_SMTP_HOST }}
+          LR_SMTP_PORT: ${{ secrets.LR_SMTP_PORT }}
+          LR_SMTP_USER: ${{ secrets.LR_SMTP_USER }}
+          LR_SMTP_PASSWORD: ${{ secrets.LR_SMTP_PASSWORD }}
+          LR_EMAIL_FROM: ${{ secrets.LR_EMAIL_FROM }}
+          LR_EMAIL_TO: ${{ secrets.LR_EMAIL_TO }}
+          COLUMNS: "160"
+        run: lr run
+
+      - name: Save database
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/layoff_radar.db
+          key: lr-db-${{ github.run_id }}

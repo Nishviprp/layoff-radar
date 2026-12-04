@@ -88,6 +88,7 @@ class Match(Base):
     method: Mapped[str] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     alerted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    alert_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # sent | baseline
 
     notice: Mapped[Notice] = relationship(back_populates="matches")
 

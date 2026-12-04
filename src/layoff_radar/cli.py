@@ -26,6 +26,8 @@ app = typer.Typer(
 )
 watch_app = typer.Typer(help="Manage the watch list.", no_args_is_help=True)
 app.add_typer(watch_app, name="watch")
+alerts_app = typer.Typer(help="Alert channels: email, Telegram, Discord, desktop.", no_args_is_help=True)
+app.add_typer(alerts_app, name="alerts")
 console = Console()
 
 
@@ -282,6 +284,120 @@ def watch_remove(name: str) -> None:
         raise typer.Exit(1)
     save_watchlist(s.watchlist_path, keep)
     console.print(f"Removed {name}.")
+
+
+@app.command()
+def run(
+    no_fetch: bool = typer.Option(False, "--no-fetch", help="Skip downloading; match + alert only."),
+    states: str = typer.Option(None, "--states", "-s", help="e.g. NJ,NY,CA or all"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be sent; send nothing."),
+) -> None:
+    """The daily job: fetch new notices, match the watch list, send alerts once per new match."""
+    from datetime import datetime
+
+    from .alerts import configured_channels, dispatch_pending
+
+    s = get_settings()
+    wl = _watchlist()
+    console.print(f"[bold]layoff-radar run[/bold] {datetime.now():%Y-%m-%d %H:%M}")
+    if not wl:
+        console.print(f"[yellow]Watch list is empty: {s.watchlist_path}[/yellow]")
+        raise typer.Exit(1)
+    if not no_fetch:
+        _do_fetch(_states_for(wl, states))
+    session = _session()
+    prune_stale_matches(session, wl)
+    new = run_matching(session, wl, threshold=s.match_threshold)
+    channels = configured_channels()
+    res = dispatch_pending(session, channels, max_age_days=s.alert_max_age_days, dry_run=dry_run)
+    console.print(f"New matches: {len(new)}  |  history recorded silently: {res.baselined}")
+    if dry_run:
+        console.print(f"[cyan]Dry run - would alert {len(res.sent)} match(es):[/cyan]")
+        for item in res.sent:
+            console.print(f"  {item.headline()} - {item.company}, {item.state}")
+        return
+    for name, status in res.channels.items():
+        console.print(f"  {name}: " + ("[green]sent[/green]" if status == "ok" else f"[red]{status}[/red]"))
+    if res.sent:
+        console.print(f"[bold]Alerted {len(res.sent)} match(es).[/bold]")
+    if res.pending:
+        why = "no alert channel configured (see .env.example)" if not channels else "all channels failed"
+        console.print(f"[yellow]{res.pending} match(es) not sent: {why}. Will retry next run.[/yellow]")
+
+
+@alerts_app.command("status")
+def alerts_status() -> None:
+    """Show which alert channels are configured."""
+    from .alerts import all_channels
+
+    for ch in all_channels():
+        mark = "[green]configured[/green]" if ch.configured() else "[dim]not set[/dim]"
+        console.print(f"  {ch.name:<9} {mark}")
+
+
+@alerts_app.command("test")
+def alerts_test() -> None:
+    """Send a clearly-marked TEST alert to every configured channel."""
+    from .alerts import configured_channels, send_test
+
+    channels = configured_channels()
+    if not channels:
+        console.print("[yellow]No channels configured. Copy .env.example to .env and fill one in.[/yellow]")
+        raise typer.Exit(1)
+    failed = False
+    for name, status in send_test(channels).items():
+        ok = status == "ok"
+        failed |= not ok
+        console.print(f"  {name}: " + ("[green]sent[/green]" if ok else f"[red]{status}[/red]"))
+    if failed:
+        raise typer.Exit(1)
+
+
+@app.command()
+def daemon(
+    at: str = typer.Option("08:00", help="Local time to run every day (HH:MM)."),
+    now: bool = typer.Option(False, "--now", help="Also run once immediately."),
+) -> None:
+    """Keep running and do the daily job at a fixed time (used by Docker)."""
+    import time
+
+    from .scheduler import next_run
+
+    if now:
+        _safe_run()
+    while True:
+        nxt = next_run(at)
+        console.print(f"Next run: {nxt:%Y-%m-%d %H:%M}")
+        while (wait := (nxt - nxt.now()).total_seconds()) > 0:
+            time.sleep(min(wait, 300))
+        _safe_run()
+
+
+def _safe_run() -> None:
+    try:
+        run(no_fetch=False, states=None, dry_run=False)
+    except typer.Exit:
+        pass
+    except Exception as exc:  # keep the daemon alive
+        console.print(f"[red]Run failed: {exc}[/red]")
+
+
+@app.command("install-task")
+def install_task(
+    at: str = typer.Option("08:00", help="Local time to run every day (HH:MM)."),
+    remove: bool = typer.Option(False, "--remove", help="Remove the scheduled task."),
+) -> None:
+    """Schedule the daily job on this computer (Windows Task Scheduler, or prints a cron line)."""
+    import platform
+
+    from .scheduler import install_windows_task, remove_windows_task, unix_cron_line
+
+    if platform.system() != "Windows":
+        console.print("Add this line with [bold]crontab -e[/bold]:")
+        console.print(unix_cron_line(at))
+        return
+    msg = remove_windows_task() if remove else install_windows_task(at)
+    console.print(msg)
 
 
 if __name__ == "__main__":

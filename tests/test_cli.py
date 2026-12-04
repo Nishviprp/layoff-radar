@@ -30,3 +30,19 @@ def test_watch_add_remove(tmp_path, monkeypatch):
     r = runner.invoke(app, ["watch", "list"])
     assert "Acme Corp" in r.output and "employer" in r.output
     assert runner.invoke(app, ["watch", "remove", "acme corp"]).exit_code == 0
+
+
+def test_run_dry_run_and_alerts_status(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LR_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("LR_WATCHLIST", str(tmp_path / "watchlist.yaml"))
+    for k in ["LR_SMTP_HOST", "LR_TELEGRAM_BOT_TOKEN", "LR_DISCORD_WEBHOOK_URL", "LR_DESKTOP_NOTIFY"]:
+        monkeypatch.delenv(k, raising=False)
+    assert runner.invoke(app, ["demo"]).exit_code == 0
+    r = runner.invoke(app, ["run", "--no-fetch", "--dry-run"])
+    assert r.exit_code == 0, r.output
+    assert "would alert" in r.output and "Bluepeak" in r.output
+    r = runner.invoke(app, ["run", "--no-fetch"])
+    assert "not sent: no alert channel configured" in r.output
+    assert "not set" in runner.invoke(app, ["alerts", "status"]).output
+    assert runner.invoke(app, ["alerts", "test"]).exit_code == 1

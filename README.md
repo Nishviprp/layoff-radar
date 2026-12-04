@@ -6,7 +6,7 @@ for your employer and the companies you want to join, and tells you when one sho
 Built for people who can't afford to be surprised — especially **H-1B / OPT / visa holders**, whose
 status clock can start the day a job ends.
 
-> 🚧 Work in progress — Phase 1 of 6 (core). Dashboard, alerts, H-1B sponsor check and visa timeline are coming.
+> 🚧 Work in progress — Phase 2 of 6. Dashboard, H-1B sponsor check and visa timeline are coming.
 
 <!-- demo GIF: docs/demo.gif -->
 
@@ -39,13 +39,41 @@ lr watch add "Your Employer Inc" --role employer --alias "Your Employer Services
 lr check --states NJ,NY,CA            # download the latest notices and match
 ```
 
-## Commands (so far)
+## Alerts + daily mode
+
+Copy `.env.example` to `.env` and fill in any channel — **email**, **Telegram**, **Discord** or a
+**desktop pop-up**. Then:
+
+```bash
+lr alerts status        # which channels are set up
+lr alerts test          # sends a clearly-marked TEST alert
+lr run --dry-run        # what would be sent right now
+lr run                  # fetch + match + alert (each match is alerted once, ever)
+```
+
+Run it every day, pick one:
+
+| Where | How |
+|---|---|
+| Your Windows PC | `lr install-task --at 08:00` (Task Scheduler; log in `data\run.log`) |
+| Mac / Linux | `lr install-task --at 08:00` prints a cron line to paste into `crontab -e` |
+| Always-on box / Docker | `lr daemon --at 08:00` |
+| Free in the cloud | Fork this repo → enable the **Daily WARN check** workflow (see the comments at the top of `.github/workflows/daily-check.yml`). Put your watch list in the `LR_WATCHLIST_YAML` secret so your employer stays private. |
+
+When you add a company, its old history (older than `LR_ALERT_MAX_AGE_DAYS`, default 120) is
+recorded silently, so you're not flooded with 20-year-old notices. You can still see it with `lr check`.
+
+## Commands
 
 | Command | What it does |
 |---|---|
 | `lr init` | Create `watchlist.yaml` and the database |
 | `lr demo` / `lr demo --clear` | Load / remove fictional demo data |
-| `lr check` | Fetch new notices, match the watch list, show new + recent matches |
+| `lr run` | Daily job: fetch, match, send alerts (`--dry-run` to preview) |
+| `lr check` | Fetch new notices, match the watch list, show new + recent matches (no alerts) |
+| `lr alerts status/test` | Check alert channels / send a test alert |
+| `lr install-task --at 08:00` | Schedule the daily job on this computer |
+| `lr daemon --at 08:00` | Keep running and do the daily job (Docker) |
 | `lr fetch -s NJ,NY` | Only download notices |
 | `lr ingest file.csv -s NJ` | Load a WARN CSV you downloaded yourself |
 | `lr search "acme"` | Fuzzy-search every stored notice |
@@ -76,7 +104,7 @@ by Big Local News at Stanford (Apache-2.0). See [THIRD_PARTY_NOTICES.md](THIRD_P
 ## Roadmap
 
 - [x] Phase 1 — WARN fetch + normalize, fuzzy watch list matching, CLI, demo, tests, CI
-- [ ] Phase 2 — Alerts (email, Telegram, Discord, desktop), daily mode, GitHub Actions cron
+- [x] Phase 2 — Alerts (email, Telegram, Discord, desktop), daily mode, GitHub Actions cron
 - [ ] Phase 3 — Signals: WARN history, SEC 8-K restructuring, news, hiring slowdown, AI summary, risk score
 - [ ] Phase 4 — H-1B sponsor check (DOL LCA data) + visa timeline (informational only)
 - [ ] Phase 5 — Streamlit dashboard, FastAPI, MCP server + agent skill
