@@ -8,9 +8,9 @@ from datetime import date, timedelta
 
 from sqlalchemy import select
 
-from ..db import Match, utcnow
+from ..db import Match, Signal, utcnow
 from .channels import Channel
-from .message import AlertItem, AlertMessage
+from .message import AlertItem, AlertMessage, SignalItem
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +41,9 @@ def dispatch_pending(
     max_age_days: int = 120,
     today: date | None = None,
     dry_run: bool = False,
+    roles: dict[str, str] | None = None,
 ) -> DispatchResult:
+    """roles: {watch_name: role} - only signals for companies still on the watch list are sent."""
     today = today or date.today()
     cutoff = today - timedelta(days=max_age_days)
     result = DispatchResult()
@@ -55,13 +57,38 @@ def dispatch_pending(
             # Years-old history of a newly watched company: record it, don't spam it.
             m.alerted_at, m.alert_status = utcnow(), "baseline"
             result.baselined += 1
+    sec_recent: list[Signal] = []
+    if roles is not None:
+        for sig in session.scalars(
+            select(Signal).where(Signal.alerted_at.is_(None), Signal.kind == "sec_8k")
+        ):
+            if sig.watch_name not in roles:
+                continue
+            if sig.signal_date and sig.signal_date >= cutoff:
+                sec_recent.append(sig)
+            elif not dry_run:
+                sig.alerted_at = utcnow()
+                result.baselined += 1
     session.commit()
 
-    if not recent:
+    if not recent and not sec_recent:
         return result
-    msg = AlertMessage([AlertItem.from_match(m, m.notice) for m in recent])
+    msg = AlertMessage(
+        [AlertItem.from_match(m, m.notice) for m in recent],
+        [
+            SignalItem(
+                s.watch_name,
+                roles.get(s.watch_name, "target"),
+                s.title,
+                s.signal_date,
+                s.url,
+                (s.detail or {}).get("excerpt", ""),
+            )
+            for s in sec_recent
+        ],
+    )
     if dry_run or not channels:
-        result.pending = len(recent)
+        result.pending = len(recent) + len(sec_recent)
         result.sent = [] if not dry_run else msg.ordered()
         return result
 
@@ -77,10 +104,12 @@ def dispatch_pending(
         now = utcnow()
         for m in recent:
             m.alerted_at, m.alert_status = now, "sent"
+        for sig in sec_recent:
+            sig.alerted_at = now
         session.commit()
         result.sent = msg.ordered()
     else:
-        result.pending = len(recent)  # retry next run
+        result.pending = len(recent) + len(sec_recent)  # retry next run
     return result
 
 

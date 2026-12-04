@@ -31,6 +31,11 @@ class WatchCompany:
     exclude: list[str] = field(default_factory=list)
     states: list[str] = field(default_factory=list)  # empty = any state
     notes: str = ""
+    # Optional extra-signal settings
+    ticker: str = ""  # stock ticker, used to find the SEC CIK (e.g. "BLPK")
+    cik: str = ""  # SEC Central Index Key, if you know it
+    jobs: str = ""  # careers board, e.g. "greenhouse:acme", "lever:acme", "ashby:acme"
+    news_query: str = ""  # custom news search; default = company name
 
     def terms(self) -> list[tuple[str, str]]:
         """(original, normalized) pairs for the name and every alias."""

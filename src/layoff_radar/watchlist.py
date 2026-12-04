@@ -14,6 +14,11 @@ EXAMPLE = """\
 # aliases: other legal names, subsidiaries, brands the company files WARN notices under
 # exclude: names that look similar but are NOT this company
 # states: limit to these states (optional; empty = all states)
+# Optional extra signals:
+#   ticker: stock ticker -> SEC 8-K restructuring filings (e.g. ticker: ACME)
+#   jobs:   careers board -> hiring slowdown (greenhouse:<board>, lever:<company>, ashby:<board>)
+#           the <board> is in the company's job-page URL, e.g. boards.greenhouse.io/<board>
+#   news_query: custom news search (default: the company name)
 
 companies:
   - name: Your Employer Inc
@@ -49,6 +54,10 @@ def load_watchlist(path: Path | str) -> list[WatchCompany]:
                 exclude=[str(a) for a in item.get("exclude") or []],
                 states=[str(s).upper() for s in item.get("states") or []],
                 notes=str(item.get("notes") or ""),
+                ticker=str(item.get("ticker") or "").strip().upper(),
+                cik=str(item.get("cik") or "").strip(),
+                jobs=str(item.get("jobs") or "").strip(),
+                news_query=str(item.get("news_query") or "").strip(),
             )
         )
     return out

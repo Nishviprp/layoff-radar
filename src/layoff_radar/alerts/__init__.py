@@ -8,7 +8,7 @@ from .channels import (
     configured_channels,
 )
 from .dispatch import DispatchResult, dispatch_pending, send_test
-from .message import DISCLAIMER, AlertItem, AlertMessage
+from .message import DISCLAIMER, AlertItem, AlertMessage, SignalItem
 
 __all__ = [
     "Channel",
@@ -24,4 +24,5 @@ __all__ = [
     "DISCLAIMER",
     "AlertItem",
     "AlertMessage",
+    "SignalItem",
 ]

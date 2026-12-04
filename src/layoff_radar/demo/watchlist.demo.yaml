@@ -4,6 +4,9 @@ companies:
     role: employer
     aliases: [Bluepeak Cloud Services, Bluepeak Analytics]
     exclude: [Bluepeak Outdoor Gear]
+    # Extra signals for real companies look like this (demo data is built in):
+    # ticker: BLPK
+    # jobs: greenhouse:bluepeak
 
   - name: Harborline Logistics
     role: target

@@ -6,7 +6,7 @@ for your employer and the companies you want to join, and tells you when one sho
 Built for people who can't afford to be surprised — especially **H-1B / OPT / visa holders**, whose
 status clock can start the day a job ends.
 
-> 🚧 Work in progress — Phase 2 of 6. Dashboard, H-1B sponsor check and visa timeline are coming.
+> 🚧 Work in progress — Phase 3 of 6. Dashboard, H-1B sponsor check and visa timeline are coming.
 
 <!-- demo GIF: docs/demo.gif -->
 
@@ -63,6 +63,28 @@ Run it every day, pick one:
 When you add a company, its old history (older than `LR_ALERT_MAX_AGE_DAYS`, default 120) is
 recorded silently, so you're not flooded with 20-year-old notices. You can still see it with `lr check`.
 
+## Extra signals + risk score
+
+WARN notices are only one signal. `lr signals` adds, per watched company:
+
+| Signal | Source (free, no key) | Watch list setting |
+|---|---|---|
+| WARN history | your stored notices | — |
+| SEC 8-K **Item 2.05** (restructuring / exit costs) | SEC EDGAR | `ticker: ACME` (public companies) |
+| Layoff news headlines | Google News RSS | optional `news_query:` |
+| Hiring slowdown (open jobs trend) | Greenhouse / Lever / Ashby job boards | `jobs: greenhouse:acme` |
+| Plain-English summary | Ollama (local) or your OpenAI / Claude key | `LR_LLM_PROVIDER` |
+
+The **risk score** (0–100) is simple points you can read — e.g. `+35 3 WARN notices in 90 days`,
+`+20 SEC 8-K restructuring filing` — not a black-box prediction. The AI only summarizes the filing
+text and headlines; facts and numbers come from code, and an AI answer containing a number that
+isn't in the sources is thrown away. New SEC restructuring filings are alerted like WARN notices.
+
+```bash
+lr signals                 # table for every watched company
+lr report "Acme Corp"      # full report (add --json for scripts)
+```
+
 ## Commands
 
 | Command | What it does |
@@ -71,6 +93,7 @@ recorded silently, so you're not flooded with 20-year-old notices. You can still
 | `lr demo` / `lr demo --clear` | Load / remove fictional demo data |
 | `lr run` | Daily job: fetch, match, send alerts (`--dry-run` to preview) |
 | `lr check` | Fetch new notices, match the watch list, show new + recent matches (no alerts) |
+| `lr signals` / `lr report NAME` | Risk overview / full report with SEC, news, hiring, AI summary |
 | `lr alerts status/test` | Check alert channels / send a test alert |
 | `lr install-task --at 08:00` | Schedule the daily job on this computer |
 | `lr daemon --at 08:00` | Keep running and do the daily job (Docker) |
@@ -105,7 +128,7 @@ by Big Local News at Stanford (Apache-2.0). See [THIRD_PARTY_NOTICES.md](THIRD_P
 
 - [x] Phase 1 — WARN fetch + normalize, fuzzy watch list matching, CLI, demo, tests, CI
 - [x] Phase 2 — Alerts (email, Telegram, Discord, desktop), daily mode, GitHub Actions cron
-- [ ] Phase 3 — Signals: WARN history, SEC 8-K restructuring, news, hiring slowdown, AI summary, risk score
+- [x] Phase 3 — Signals: WARN history, SEC 8-K restructuring, news, hiring slowdown, AI summary, risk score
 - [ ] Phase 4 — H-1B sponsor check (DOL LCA data) + visa timeline (informational only)
 - [ ] Phase 5 — Streamlit dashboard, FastAPI, MCP server + agent skill
 - [ ] Phase 6 — Docker Compose, one-click launcher, v0.1.0 release

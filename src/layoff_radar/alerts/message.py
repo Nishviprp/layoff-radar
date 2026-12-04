@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from html import escape
 
@@ -83,21 +83,60 @@ class AlertItem:
 
 
 @dataclass
+class SignalItem:
+    """A new SEC 8-K restructuring filing for a watched company."""
+
+    watch_name: str
+    role: str
+    title: str
+    signal_date: date | None
+    url: str | None
+    excerpt: str = ""
+
+    @property
+    def is_employer(self) -> bool:
+        return self.role == "employer"
+
+    def headline(self) -> str:
+        who = f"{self.watch_name} (your employer)" if self.is_employer else self.watch_name
+        return f"📄 SEC restructuring filing: {who}"
+
+    def lines(self, today: date | None = None) -> list[str]:
+        out = [self.title]
+        if self.signal_date:
+            out.append(f"Filed: {self.signal_date:%b %d, %Y}")
+        if self.excerpt:
+            out.append(f"Excerpt: {self.excerpt[:300]}{'...' if len(self.excerpt) > 300 else ''}")
+        if self.url:
+            out.append(f"Source: {self.url}")
+        return out
+
+
+@dataclass
 class AlertMessage:
     items: list[AlertItem]
+    signals: list[SignalItem] = field(default_factory=list)
 
     @property
     def subject(self) -> str:
-        employer = [i for i in self.items if i.is_employer]
-        names = sorted({i.watch_name for i in self.items})
+        allx = [*self.items, *self.signals]
+        employer = any(i.is_employer for i in allx)
+        names = sorted({i.watch_name for i in allx})
         lead = "🚨 Your employer" if employer else "⚠️ Watch list"
-        return f"{lead}: {len(self.items)} new WARN notice(s) - {', '.join(names)[:120]}"
+        parts = []
+        if self.items:
+            parts.append(f"{len(self.items)} new WARN notice(s)")
+        if self.signals:
+            parts.append(f"{len(self.signals)} SEC filing(s)")
+        return f"{lead}: {' + '.join(parts)} - {', '.join(names)[:120]}"
 
-    def ordered(self) -> list[AlertItem]:
-        return sorted(
+    def ordered(self) -> list:
+        warn = sorted(
             self.items,
             key=lambda i: (not i.is_employer, i.watch_name, -(i.notice_date or date.min).toordinal()),
         )
+        sec = sorted(self.signals, key=lambda i: (not i.is_employer, i.watch_name))
+        return warn + sec
 
     def text(self, today: date | None = None) -> str:
         blocks = []
@@ -129,6 +168,9 @@ class AlertMessage:
 
     def short(self) -> str:
         """One-liner for desktop notifications."""
-        first = self.ordered()[0]
-        more = f" (+{len(self.items) - 1} more)" if len(self.items) > 1 else ""
+        allx = self.ordered()
+        first = allx[0]
+        more = f" (+{len(allx) - 1} more)" if len(allx) > 1 else ""
+        if isinstance(first, SignalItem):
+            return f"{first.watch_name}: new SEC restructuring filing{more}"
         return f"{first.company} - {first.employees or '?'} workers, {first.state}{more}"

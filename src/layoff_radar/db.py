@@ -108,6 +108,51 @@ class FetchRun(Base):
     error: Mapped[str | None] = mapped_column(String(2000), nullable=True)
 
 
+class Signal(Base):
+    """An extra layoff signal for a watched company: SEC 8-K, news article, etc."""
+
+    __tablename__ = "signals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    watch_name: Mapped[str] = mapped_column(String(200), index=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)  # sec_8k | news
+    signal_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(500))
+    url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    source: Mapped[str] = mapped_column(String(30), default="live")  # live | demo
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class JobSnapshot(Base):
+    """Open-job count on a company's careers board on one day (for hiring-slowdown trends)."""
+
+    __tablename__ = "job_snapshots"
+    __table_args__ = (UniqueConstraint("watch_name", "snapshot_date", name="uq_jobs_watch_day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    watch_name: Mapped[str] = mapped_column(String(200), index=True)
+    board: Mapped[str] = mapped_column(String(200))
+    snapshot_date: Mapped[date] = mapped_column(Date, index=True)
+    open_jobs: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(30), default="live")
+
+
+class CompanySummary(Base):
+    """Cached AI summary for a company (regenerated when its signals change)."""
+
+    __tablename__ = "company_summaries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    watch_name: Mapped[str] = mapped_column(String(200), unique=True)
+    input_hash: Mapped[str] = mapped_column(String(64))
+    text: Mapped[str] = mapped_column(String(4000))
+    model: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 _engines: dict[str, Engine] = {}
 
 
