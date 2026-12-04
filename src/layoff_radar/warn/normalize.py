@@ -7,6 +7,7 @@ We map columns with ordered keyword rules, then parse dates and employee counts.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -131,6 +132,45 @@ def map_columns(headers: list[str], state: str | None = None) -> dict[str, str]:
 
 
 _EXCEL_EPOCH = datetime(1899, 12, 30)
+_DATE_TOKEN = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b")
+_MONTHS = {
+    m: i
+    for i, names in enumerate(
+        [
+            ("jan", "january"),
+            ("feb", "february"),
+            ("mar", "march"),
+            ("apr", "april"),
+            ("may",),
+            ("jun", "june"),
+            ("jul", "july"),
+            ("aug", "august"),
+            ("sep", "sept", "september"),
+            ("oct", "october"),
+            ("nov", "november"),
+            ("dec", "december"),
+        ],
+        start=1,
+    )
+    for m in names
+}
+
+
+def month_only(value) -> int | None:
+    """'January' -> 1. Some states (e.g. NJ) give only the month a notice was posted."""
+    if value is None:
+        return None
+    return _MONTHS.get(str(value).strip().lower().rstrip("."))
+
+
+def infer_notice_date(month: int, effective: date | None) -> date | None:
+    """Notice is filed before the layoff: pick the latest such month on or before the effective date."""
+    if not effective:
+        return None
+    year = effective.year if month <= effective.month else effective.year - 1
+    return date(year, month, 1)
+
+
 _MIN_DATE = date(1988, 1, 1)  # WARN Act passed in 1988
 
 
@@ -146,8 +186,14 @@ def parse_date(value, today: date | None = None) -> date | None:
         text = str(value).strip()
         if not text or text.lower() in {"n/a", "na", "none", "unknown", "tbd", "-", "nan"}:
             return None
+        token = _DATE_TOKEN.search(text)
         if re.fullmatch(r"\d{5}(\.0+)?", text):  # Excel serial date
             result = (_EXCEL_EPOCH + timedelta(days=int(float(text)))).date()
+        elif token:  # first numeric date, handles "8/10/26  9/10/26", "10/1/26-10/13/26"
+            try:
+                result = dateparser.parse(token.group(), default=datetime(2000, 1, 1)).date()
+            except (ValueError, OverflowError, TypeError):
+                return None
         else:
             # Take the first date in ranges/lists: "1/2/2024 - 3/4/2024", "1/2/2024; 2/5/2024"
             first = re.split(r"\s+(?:-|–|to|through|thru|&|and)\s+|;|,(?=\s*\d{1,2}/)|\n", text)[0]
@@ -193,19 +239,26 @@ class NormalizedNotice:
     source_url: str | None = None
     raw: dict = field(default_factory=dict)
 
+    notice_date_estimated: bool = False
+
     @property
     def fingerprint(self) -> str:
-        key = "|".join(
-            [
-                self.state,
-                self.company_norm,
-                self.notice_date.isoformat() if self.notice_date else "",
-                self.effective_date.isoformat() if self.effective_date else "",
-                str(self.employees or ""),
-                (self.location or "").strip().lower(),
-            ]
-        )
-        return hashlib.sha256(key.encode()).hexdigest()
+        """Identity of the source row (not our parsed values), so parser fixes update rows in place."""
+        if self.raw:
+            body = json.dumps(
+                {k.strip().lower(): (v or "").strip() for k, v in self.raw.items() if k}, sort_keys=True
+            )
+        else:
+            body = "|".join(
+                [
+                    self.company_norm,
+                    self.notice_date.isoformat() if self.notice_date else "",
+                    self.effective_date.isoformat() if self.effective_date else "",
+                    str(self.employees or ""),
+                    (self.location or "").strip().lower(),
+                ]
+            )
+        return hashlib.sha256(f"{self.state}|{body}".encode()).hexdigest()
 
 
 def normalize_rows(
@@ -229,6 +282,12 @@ def normalize_rows(
         def get(f: str, row: dict = row):
             return row.get(cols[f]) if f in cols else None
 
+        effective = parse_date(get("effective_date"))
+        notice_date = parse_date(get("notice_date"))
+        estimated = False
+        month = month_only(get("notice_date")) if notice_date is None else None
+        if month:
+            notice_date, estimated = infer_notice_date(month, effective), True
         location = str(get("location") or "").strip() or None
         ltype = str(get("layoff_type") or "").strip() or None
         out.append(
@@ -237,8 +296,9 @@ def normalize_rows(
                 company=company[:300],
                 company_norm=norm[:300],
                 location=location[:300] if location else None,
-                notice_date=parse_date(get("notice_date")),
-                effective_date=parse_date(get("effective_date")),
+                notice_date=notice_date,
+                notice_date_estimated=estimated and notice_date is not None,
+                effective_date=effective,
                 employees=parse_int(get("employees")),
                 layoff_type=ltype[:60] if ltype else None,
                 source=source,

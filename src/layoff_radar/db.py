@@ -8,6 +8,7 @@ from pathlib import Path
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -15,7 +16,9 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     create_engine,
+    inspect,
     select,
+    text,
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
@@ -41,6 +44,8 @@ class Notice(Base):
     company_norm: Mapped[str] = mapped_column(String(300), index=True)
     location: Mapped[str | None] = mapped_column(String(300), nullable=True)
     notice_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    # True when the state gave only a month (e.g. NJ "Month Posted") and we inferred the date
+    notice_date_estimated: Mapped[bool] = mapped_column(Boolean, default=False)
     effective_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     employees: Mapped[int | None] = mapped_column(Integer, nullable=True)
     layoff_type: Mapped[str | None] = mapped_column(String(60), nullable=True)
@@ -58,6 +63,7 @@ class Notice(Base):
             "company": self.company,
             "location": self.location,
             "notice_date": self.notice_date.isoformat() if self.notice_date else None,
+            "notice_date_estimated": bool(self.notice_date_estimated),
             "effective_date": self.effective_date.isoformat() if self.effective_date else None,
             "employees": self.employees,
             "layoff_type": self.layoff_type,
@@ -104,12 +110,32 @@ class FetchRun(Base):
 _engines: dict[str, Engine] = {}
 
 
+def _add_missing_columns(engine: Engine) -> None:
+    """Tiny forward-only migration: add new nullable/defaulted columns to existing tables."""
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                ddl_type = col.type.compile(dialect=engine.dialect)
+                default = ""
+                if col.default is not None and getattr(col.default, "is_scalar", False):
+                    val = col.default.arg
+                    default = f" DEFAULT {int(val) if isinstance(val, bool) else repr(val)}"
+                conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl_type}{default}"))
+
+
 def get_engine(db_url: str) -> Engine:
     if db_url not in _engines:
         if db_url.startswith("sqlite:///") and db_url != "sqlite:///:memory:":
             Path(db_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
         engine = create_engine(db_url, future=True)
         Base.metadata.create_all(engine)
+        _add_missing_columns(engine)
         _engines[db_url] = engine
     return _engines[db_url]
 

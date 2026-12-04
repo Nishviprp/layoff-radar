@@ -103,3 +103,59 @@ def test_normalize_rows_requires_company_column():
 def test_fingerprint_stable():
     rows = [{"Company": "Acme Inc.", "Effective Date": "3/1/2026", "Workforce Affected": "75"}]
     assert normalize_rows(rows, "NJ")[0].fingerprint == normalize_rows(rows, "NJ")[0].fingerprint
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("8/10/26  9/10/26", date(2026, 8, 10)),
+        ("10/1/26-10/13/26", date(2026, 10, 1)),
+        ("7/16/2024-9/20/2024; 1/6/2025", date(2024, 7, 16)),
+        ("2026-04-10 00:00:00", date(2026, 4, 10)),
+        ("9/6/204", None),  # typo in the source
+        ("3030-08-23 00:00:00", None),  # typo year far in the future
+        ("Temp layoff", None),
+        ("TBA", None),
+    ],
+)
+def test_parse_date_real_nj_values(value, expected):
+    assert parse_date(value, today=date(2026, 12, 3)) == expected
+
+
+def test_nj_month_only_notice_date_is_inferred():
+    # Real NJ format: "Month Posted" has no year.
+    rows = [
+        {
+            "Company": "Lifetime Brands",
+            "City": "Robbinsville",
+            "Month Posted": "January",
+            "Effective Date": "4/10/26 - 11/26/26",
+            "Workforce Affected": "140",
+        },
+        {
+            "Company": "Sanofi-Aventis",
+            "City": "Bridgewater",
+            "Month Posted": "December",
+            "Effective Date": "2005-02-15 00:00:00",
+            "Workforce Affected": "689",
+        },
+        {
+            "Company": "Universal Folding Box",
+            "City": "Hoboken",
+            "Month Posted": "December",
+            "Effective Date": "TBD",
+            "Workforce Affected": "-",
+        },
+    ]
+    a, b, c = normalize_rows(rows, "NJ")
+    assert (a.notice_date, a.notice_date_estimated) == (date(2026, 1, 1), True)
+    assert (b.notice_date, b.effective_date) == (date(2004, 12, 1), date(2005, 2, 15))
+    assert (c.notice_date, c.employees) == (None, None)  # no layoff date -> don't guess the year
+
+
+def test_fingerprint_comes_from_source_row():
+    row = {"Company": "Acme Inc.", "Effective Date": "3/1/2026", "Workforce Affected": "75"}
+    a = normalize_rows([row], "NJ")[0]
+    b = normalize_rows([{**row, "Company": " Acme Inc. "}], "NJ")[0]
+    c = normalize_rows([row], "NY")[0]
+    assert a.fingerprint == b.fingerprint != c.fingerprint

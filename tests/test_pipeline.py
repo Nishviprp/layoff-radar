@@ -113,3 +113,35 @@ def test_parse_states():
         assert "ZZ" in str(e)
     else:
         raise AssertionError
+
+
+def test_reingest_refreshes_parsed_fields(session, tmp_path, monkeypatch):
+    p = tmp_path / "nj.csv"
+    _write_csv(p, [{"Company": "Acme Inc.", "Effective Date": "7/1/2026", "Workforce Affected": "75"}])
+    ingest_csv(session, p, "NJ")
+    row = session.scalars(select(Notice)).one()
+    row.employees = None  # simulate an older parser that missed the count
+    session.commit()
+    assert ingest_csv(session, p, "NJ").new == []
+    session.refresh(row)
+    assert row.employees == 75
+
+
+def test_migration_adds_missing_column(tmp_path):
+    import sqlite3
+
+    from layoff_radar.db import get_engine
+
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE notices (id INTEGER PRIMARY KEY, fingerprint VARCHAR(64), state VARCHAR(2), "
+        "company VARCHAR(300), company_norm VARCHAR(300), location VARCHAR(300), notice_date DATE, "
+        "effective_date DATE, employees INTEGER, layoff_type VARCHAR(60), source VARCHAR(30), "
+        "source_url VARCHAR(500), raw JSON, first_seen_at DATETIME)"
+    )
+    con.commit()
+    con.close()
+    get_engine(f"sqlite:///{db.as_posix()}")
+    cols = [r[1] for r in sqlite3.connect(db).execute("PRAGMA table_info(notices)")]
+    assert "notice_date_estimated" in cols

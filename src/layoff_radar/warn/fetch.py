@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import logging
 import sys
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,6 +13,9 @@ from ..db import FetchRun, Notice, utcnow
 from .normalize import NormalizedNotice, normalize_rows
 
 log = logging.getLogger(__name__)
+
+# openpyxl warns about spreadsheet headers/footers it can't parse - harmless noise.
+warnings.filterwarnings("ignore", message="Cannot parse header or footer", module="openpyxl")
 
 # Some states publish very large CSV cells.
 csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
@@ -58,31 +62,48 @@ def scrape_state(state: str, data_dir: Path, cache_dir: Path) -> Path:
     return Path(Runner(data_dir=data_dir, cache_dir=cache_dir).scrape(state.lower()))
 
 
+_PARSED_FIELDS = (
+    "company",
+    "company_norm",
+    "location",
+    "notice_date",
+    "notice_date_estimated",
+    "effective_date",
+    "employees",
+    "layoff_type",
+    "source_url",
+)
+
+
 def store_notices(session, notices: list[NormalizedNotice]) -> list[Notice]:
-    """Insert notices we have not seen before. Returns only the new rows."""
-    from ..db import existing_fingerprints
+    """Insert notices we have not seen before; refresh parsed fields of known ones.
+
+    Returns only the new rows.
+    """
+    from sqlalchemy import select
 
     by_fp: dict[str, NormalizedNotice] = {}
     for n in notices:
         by_fp.setdefault(n.fingerprint, n)
-    known = existing_fingerprints(session, by_fp.keys())
+    known: dict[str, Notice] = {}
+    fps = list(by_fp)
+    for i in range(0, len(fps), 500):
+        for row in session.scalars(select(Notice).where(Notice.fingerprint.in_(fps[i : i + 500]))):
+            known[row.fingerprint] = row
     new_rows: list[Notice] = []
     for fp, n in by_fp.items():
-        if fp in known:
+        if fp in known:  # parser improvements flow into existing rows
+            row = known[fp]
+            for f in _PARSED_FIELDS:
+                if getattr(row, f) != getattr(n, f):
+                    setattr(row, f, getattr(n, f))
             continue
         row = Notice(
             fingerprint=fp,
             state=n.state,
-            company=n.company,
-            company_norm=n.company_norm,
-            location=n.location,
-            notice_date=n.notice_date,
-            effective_date=n.effective_date,
-            employees=n.employees,
-            layoff_type=n.layoff_type,
             source=n.source,
-            source_url=n.source_url,
             raw=n.raw,
+            **{f: getattr(n, f) for f in _PARSED_FIELDS},
         )
         session.add(row)
         new_rows.append(row)

@@ -77,6 +77,7 @@ def demo_notices(today: date | None = None, seed: int = 4) -> list[NormalizedNot
 
     def add(company, state, city, employees, days_ago, ltype):
         notice_date = today - timedelta(days=days_ago)
+        effective = notice_date + timedelta(days=rng.choice([60, 60, 61, 63, 70, 90]))
         out.append(
             NormalizedNotice(
                 state=state,
@@ -84,12 +85,20 @@ def demo_notices(today: date | None = None, seed: int = 4) -> list[NormalizedNot
                 company_norm=normalize_name(company),
                 location=city,
                 notice_date=notice_date,
-                effective_date=notice_date + timedelta(days=rng.choice([60, 60, 61, 63, 70, 90])),
+                effective_date=effective,
                 employees=employees,
                 layoff_type=ltype,
                 source="demo",
                 source_url=None,
-                raw={"demo": "true"},
+                raw={
+                    "Company": company,
+                    "City": city,
+                    "Notice Date": notice_date.isoformat(),
+                    "Effective Date": effective.isoformat(),
+                    "Employees": str(employees),
+                    "Type": ltype,
+                    "Demo": "fictional",
+                },
             )
         )
 
