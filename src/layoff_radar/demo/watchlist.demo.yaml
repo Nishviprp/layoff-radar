@@ -1,0 +1,20 @@
+# Demo watch list - every company here is FICTIONAL.
+companies:
+  - name: Bluepeak Software
+    role: employer
+    aliases: [Bluepeak Cloud Services, Bluepeak Analytics]
+    exclude: [Bluepeak Outdoor Gear]
+
+  - name: Harborline Logistics
+    role: target
+    aliases: [Harborline Freight Solutions]
+
+  - name: Vantora Health Systems
+    role: target
+    aliases: [Vantora Medical Group]
+
+  - name: Quillfield Bank
+    role: target
+
+  - name: Orbitive Semiconductors
+    role: target

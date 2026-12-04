@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "layoff-radar"
+version = "0.1.0.dev0"
+description = "Free, open-source personal layoff early-warning agent: watches public WARN Act notices for your employer and target companies."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Nishvi Patel" }]
+keywords = ["layoffs", "warn-act", "h1b", "career", "alerts", "agent", "mcp"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+]
+dependencies = [
+  "sqlalchemy>=2.0",
+  "rapidfuzz>=3.0",
+  "pyyaml>=6.0",
+  "python-dateutil>=2.8",
+  "python-dotenv>=1.0",
+  "typer>=0.12",
+  "rich>=13.0",
+  "warn-scraper>=1.2",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1"]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+layoff-radar = "layoff_radar.cli:app"
+lr = "layoff_radar.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+layoff_radar = ["demo/*.yaml", "*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]

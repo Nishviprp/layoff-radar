@@ -1,0 +1,127 @@
+"""Database models and helpers (SQLite by default, Postgres optional)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import (
+    JSON,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+    create_engine,
+    select,
+)
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Notice(Base):
+    """One WARN notice, normalized to a single schema across states."""
+
+    __tablename__ = "notices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    state: Mapped[str] = mapped_column(String(2), index=True)
+    company: Mapped[str] = mapped_column(String(300))
+    company_norm: Mapped[str] = mapped_column(String(300), index=True)
+    location: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    notice_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    effective_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    employees: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    layoff_type: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    source: Mapped[str] = mapped_column(String(30), default="warn-scraper", index=True)
+    source_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+    matches: Mapped[list[Match]] = relationship(back_populates="notice", cascade="all, delete-orphan")
+
+    def as_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "state": self.state,
+            "company": self.company,
+            "location": self.location,
+            "notice_date": self.notice_date.isoformat() if self.notice_date else None,
+            "effective_date": self.effective_date.isoformat() if self.effective_date else None,
+            "employees": self.employees,
+            "layoff_type": self.layoff_type,
+            "source": self.source,
+            "source_url": self.source_url,
+            "first_seen_at": self.first_seen_at.isoformat() if self.first_seen_at else None,
+        }
+
+
+class Match(Base):
+    """A notice that matched a company on the watch list."""
+
+    __tablename__ = "matches"
+    __table_args__ = (UniqueConstraint("notice_id", "watch_name", name="uq_match_notice_watch"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    notice_id: Mapped[int] = mapped_column(ForeignKey("notices.id", ondelete="CASCADE"), index=True)
+    watch_name: Mapped[str] = mapped_column(String(200), index=True)
+    role: Mapped[str] = mapped_column(String(20), default="target")
+    matched_term: Mapped[str] = mapped_column(String(300))
+    score: Mapped[int] = mapped_column(Integer)
+    method: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    notice: Mapped[Notice] = relationship(back_populates="matches")
+
+
+class FetchRun(Base):
+    """Log of one state fetch, so the dashboard can show data freshness and failures."""
+
+    __tablename__ = "fetch_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    state: Mapped[str] = mapped_column(String(2), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="running")  # ok | error | running
+    rows: Mapped[int] = mapped_column(Integer, default=0)
+    new_rows: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+
+
+_engines: dict[str, Engine] = {}
+
+
+def get_engine(db_url: str) -> Engine:
+    if db_url not in _engines:
+        if db_url.startswith("sqlite:///") and db_url != "sqlite:///:memory:":
+            Path(db_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+        engine = create_engine(db_url, future=True)
+        Base.metadata.create_all(engine)
+        _engines[db_url] = engine
+    return _engines[db_url]
+
+
+def get_session(db_url: str) -> Session:
+    return sessionmaker(bind=get_engine(db_url), expire_on_commit=False)()
+
+
+def existing_fingerprints(session: Session, fingerprints: Iterable[str]) -> set[str]:
+    fps = list(set(fingerprints))
+    found: set[str] = set()
+    for i in range(0, len(fps), 500):
+        chunk = fps[i : i + 500]
+        found.update(session.scalars(select(Notice.fingerprint).where(Notice.fingerprint.in_(chunk))))
+    return found
